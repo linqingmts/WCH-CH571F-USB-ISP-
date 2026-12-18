@@ -5,7 +5,7 @@
 基于 WCH55xISPDLL.dll 3.8.0.0 的静态分析，SHA256 EEF0CA43AD4B316D9533A13C3C1B0C09110CF05292756E1550CA0650B58CD517。初期分析时未连接实物，后续实测结果见文末。仅针对 CH571、USB ISP、从地址零开始的完整裸 BIN。不要传入 HEX 文本或带 OTA 头的镜像。无需 Windows DLL。
 
 ## Android
-将 wch571.jar 放入 app/libs，使用 implementation(files("libs/wch571.jar"))，或复制 src/wch 源码，二选一。Manifest 声明 <uses-feature android:name="android.hardware.usb.host" />。由 App 选择目标设备、申请 UsbManager 权限并等待授权，在工作线程执行。首次只运行 probe，记录实际版本和 UID。示例中的 manager、device、bin 由 App 提供。
+将 wch571.jar 放入 app/libs，使用 implementation(files("libs/wch571.jar"))，或复制 src/wch 源码，二选一。Manifest 声明 `<uses-feature android:name="android.hardware.usb.host" />`。由 App 选择目标设备、申请 UsbManager 权限并等待授权，在工作线程执行。首次只运行 probe，记录实际版本和 UID。示例中的 manager、device、bin 由 App 提供。
 
     try (wch.AndroidUsb usb = new wch.AndroidUsb(manager, device)) {
         wch.Isp571 isp = new wch.Isp571(usb);
