@@ -51,24 +51,50 @@ export async function flashConfirmedImage(bytes, expectedSha256, onProgress) {
 }
 ```
 
-示例会清除传入的可写字节，调用方应传入独占缓冲。使用内存方式时模块不写固件文件，原生层清零自有可写缓冲。不可变字符串与协议库内部副本由运行时回收。诊断仅在可调试宿主中开启。对外分享前移除日志中的设备标识和报文内容。
+示例会清除传入的可写字节，调用方应传入独占缓冲。使用内存方式时模块不写固件文件，原生层清零自有可写缓冲，其余内存由运行时回收。
 
 ### 自检
 
-在仓库根目录运行 `node --test android/tests/usbIsp.test.mjs`。这些用例只验证 JS 接口与生命周期，不访问 USB。原生 Android 工程可直接使用 [Kotlin 单设备管理器](uni_modules/wch-usb-isp/utssdk/app-android/WchIsp.kt) 和一份协议 JAR，或按[根目录说明](../README.md)直接调用 Java 接口。
+在仓库根目录运行 `node --test android/tests/usbIsp.test.mjs`。这些用例只验证 JS 接口与生命周期，不访问 USB。原生 Android 项目可直接使用 [Kotlin 单设备管理器](uni_modules/wch-usb-isp/utssdk/app-android/WchIsp.kt) 和一份协议 JAR，或按[根目录说明](../README.md)直接调用 Java 接口。
 
-## 生命周期
+## JS 接口
 
-- 同一时刻一个实例占有原生端口。所有异步操作返回 Promise，重叠操作拒绝 BUSY，不排队擦写。
-- init({ debug }) 初始化一次。debug 缺省关闭。诊断时才启用详细数据，禁止向发布日志转发原始 USB 数据、UID 或固件。setLogEnabled(false) 仅停止向观察者转发日志，getLogEnabled() 返回此开关。
-- connect() 自动申请权限、探测并返回 chip、uid、bootloader。设备拔出后作废之前的确认，重新连接后由工程重新确认。不得自动重试擦写。
-- flash({ filePath, base64, autoReset, expectedSha256, onProgress }) 操作当前连接。filePath 与 base64 必须二选一。base64 接受标准 Base64 文本（按需补齐等号，无换行、无前缀，最多 262144 字符），不写入日志。filePath 为可读绝对路径或持有读取权限的 content:// URI。数据从地址零写入，长度 1 至 196608 字节。expectedSha256 可省略，提供时为原始文件的 64 位十六进制 SHA-256。摘要比对不能判断产品和分区适配。模块不接收偏移、型号或产品配置。
-- 协议在擦除前重新核对 UID。autoReset 默认 true，仅在校验成功后请求复位。结果包含 verified、bytesWritten、elapsedMs 和 resetStatus。confirmed 表示收到复位应答，unconfirmed 表示未确认，skipped 表示跳过。即使确认也不代表业务程序已启动。
-- disconnect() 释放连接，保留监听。destroy() 等待在途操作结束后释放原生资源，可重复等待。它不强行中止写入。工程在释放完成后才能创建下一实例。原生权限弹窗未返回时，释放也可能等待。
-- 调用失败通过 Error 的 code 和 message 传递。公共层可能返回 CLOSED、NOT_INITIALIZED、BUSY、UNAVAILABLE、INVALID_SOURCE、INVALID_BASE64、INVALID_PATH、INVALID_RESET_OPTION、INVALID_SHA256 或 INVALID_REPLY，原生层错误码透传。校验失败不复位，恢复时重新确认设备并重新执行整次烧录。
+| 方法 | 行为 |
+| --- | --- |
+| `init({ debug })` | 启动插拔监听。调试日志默认关闭，仅在可调试宿主中生效 |
+| `connect()` | 申请权限、连接一台设备，返回 `chip`、`uid`、`bootloader` 和 `versionRaw` |
+| `flash(options)` | 复核 UID，擦除、写入并校验。每次执行一个任务 |
+| `disconnect()` | 释放当前连接，继续监听插拔 |
+| `destroy()` | 等待当前操作结束并释放资源。下次使用时重新创建实例 |
+| `setLogEnabled(enabled)` / `getLogEnabled()` | 控制和查询 JS 层的日志转发 |
 
-## 事件
+### flash 参数
 
-onEvent 接收含 type 的对象。attached、detached 表示接入和断开，state 携带 state，log 携带 message，progress 携带 stage、percent、completed、total、elapsedMs。writing 与 verifying 分阶段计量。onProgress 同时接收当前任务的 progress 事件。以任务 Promise 为最终结果，进度到达 100% 不代替校验或复位确认。观察者应同步、轻量，避免逐包刷新页面。
+| 参数 | 用途 |
+| --- | --- |
+| `base64` 或 `filePath` | 二选一。使用标准 Base64 字符串，或传入绝对路径、已授权的 `content://` URI |
+| `expectedSha256` | 可选。用 64 位十六进制摘要核对原始 BIN |
+| `autoReset` | 默认 `true`，校验成功后复位 |
+| `onProgress` | 接收本次任务的写入和校验进度 |
 
-UTS 端口导出 initIsp(debug, events, done)、connectIsp(done)、flashIsp(filePath, autoReset, expectedSha256, done)、disconnectIsp(done)、destroyIsp(done)。桥内使用 base64: 前缀传递内存镜像，调用 JS 时不可自行拼接。events 多次交付 JSON，done 一次交付 JSON。成功携带 ok=true 与结果字段，失败携带 ok=false、code、message。
+输入为从地址零开始的完整裸 BIN，长度 1–196608 字节。Base64 使用标准填充，省略前缀和换行。
+
+### 进度与结果
+
+`onEvent` 接收 `attached`、`detached`、`state`、`progress` 和 `log` 事件。进度事件包含 `stage`、`percent`、`completed`、`total` 和 `elapsedMs`。写入与校验分别计数，因此界面应同时显示阶段和百分比。
+
+等待 `flash()` 返回 `verified`、`bytesWritten`、`elapsedMs` 和 `resetStatus`。复位状态为 `confirmed`（已应答）、`unconfirmed`（未收到应答）或 `skipped`（未请求复位）。
+
+失败时读取异常的 `code` 和 `message`。遇到 `BUSY` 时等待当前任务结束。设备拔出或 UID 改变后，重新连接并确认目标。校验失败时模块不会复位。
+
+### UTS 端口
+
+[接口定义](uni_modules/wch-usb-isp/utssdk/interface.uts)与[原生入口](uni_modules/wch-usb-isp/utssdk/app-android/index.uts)提供五个方法。多次事件回调 `events` 与单次结果回调 `done` 均传递 JSON 字符串。
+
+```text
+initIsp(debug, events, done)
+connectIsp(done)
+flashIsp(filePath, autoReset, expectedSha256, done)
+disconnectIsp(done)
+destroyIsp(done)
+```
