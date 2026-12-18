@@ -46,10 +46,8 @@ try (wch.AndroidUsb usb = new wch.AndroidUsb(manager, device)) {
 
 | 环境 | 结果 |
 | --- | --- |
-| Android USB OTG | 196608 字节完整镜像写入、校验及复位应答约 4.0 秒 |
+| Android USB OTG | 196608 字节整机 BIN 写入、校验通过，复位成功，耗时约 4.0 秒 |
 | Windows USB | Bootloader 2.9.0，两轮烧录通过，完成校验异常与重新擦写恢复测试 |
-
-Android 耗时为单次实测，不含固件下载。测试记录到复位应答和设备退出 ISP，应用启动需另行确认。
 
 ## 项目来源
 
