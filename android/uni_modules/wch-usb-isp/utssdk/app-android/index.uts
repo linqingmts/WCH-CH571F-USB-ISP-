@@ -1,0 +1,29 @@
+import WchIsp from 'com.wch.isp.WchIsp'
+import { IspCallback } from '../interface.uts'
+
+// The event callback remains active across independent USB operations.
+@UTSJS.keepAlive
+export function initIsp(debug: boolean, events: IspCallback, done: IspCallback): void {
+  const context = UTSAndroid.getAppContext()
+  if (context == null) {
+    done('{"ok":false,"code":"NO_CONTEXT","message":"Android context unavailable"}')
+    return
+  }
+  WchIsp.init(context, debug, events, done)
+}
+
+export function connectIsp(done: IspCallback): void {
+  WchIsp.connect(done)
+}
+
+export function flashIsp(filePath: string, autoReset: boolean, expectedSha256: string, done: IspCallback): void {
+  WchIsp.flash(filePath, autoReset, expectedSha256, done)
+}
+
+export function disconnectIsp(done: IspCallback): void {
+  WchIsp.disconnect(done)
+}
+
+export function destroyIsp(done: IspCallback): void {
+  WchIsp.destroy(done)
+}

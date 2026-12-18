@@ -1,0 +1,4 @@
+export type IspCallback = (json: string) => void
+export type InitIsp = (debug: boolean, events: IspCallback, done: IspCallback) => void
+export type IspAction = (done: IspCallback) => void
+export type FlashIsp = (filePath: string, autoReset: boolean, expectedSha256: string, done: IspCallback) => void
