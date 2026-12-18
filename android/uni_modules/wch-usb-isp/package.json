@@ -1,6 +1,7 @@
 {
   "id": "wch-usb-isp",
   "displayName": "CH571F USB ISP",
+  "license": "MIT",
   "version": "0.1.0",
   "description": "Android USB Host 单设备烧录",
   "dcloudext": { "type": "uts" },
