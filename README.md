@@ -1,0 +1,53 @@
+# CH571F USB ISP · Android 集成与报文说明
+
+本项目借助 AI 对沁恒 CH571F 原生 USB ISP 协议进行逆向分析。Windows 环境下已在 CH571F 芯片上完成两轮烧录与校验，Android 手机 USB OTG 尚未实机验证。原始测试归档见 [ZIP](CH571F-ISP-hardware-test.zip)。
+
+基于 WCH55xISPDLL.dll 3.8.0.0 的静态分析，SHA256 EEF0CA43AD4B316D9533A13C3C1B0C09110CF05292756E1550CA0650B58CD517。初期分析时未连接实物，后续实测结果见文末。仅针对 CH571、USB ISP、从地址零开始的完整裸 BIN。不要传入 HEX 文本或带 OTA 头的镜像。无需 Windows DLL。
+
+## Android
+将 wch571.jar 放入 app/libs，使用 implementation(files("libs/wch571.jar"))，或复制 src/wch 源码，二选一。Manifest 声明 <uses-feature android:name="android.hardware.usb.host" />。由 App 选择目标设备、申请 UsbManager 权限并等待授权，在工作线程执行。首次只运行 probe，记录实际版本和 UID。示例中的 manager、device、bin 由 App 提供。
+
+    try (wch.AndroidUsb usb = new wch.AndroidUsb(manager, device)) {
+        wch.Isp571 isp = new wch.Isp571(usb);
+        wch.Isp571.Info info = isp.probe();
+        // 仅在已确认目标 UID 和固件来源、型号、地址布局后启用下面两行
+        // isp.flash(bin, info.uid, (verify, done, total) -> {});
+        // isp.reset();
+    }
+
+flash 会再次识别并检查 UID，随后擦除、写入、逐包校验。中途失败可能留下一块不能启动的板。先用可恢复的测试板，保留原固件。校验完成和复位应分开记录，复位时断开可能导致收不到应答。未实现读保护修改、OTP 或 DataFlash 操作。校验不等于固件签名验证。
+
+## 线协议
+所有数字字段小端。发送 CMD | 载荷长度 u16 | 载荷。应答 CMD | 未解析字节 | 长度 u16 | 载荷。DLL 的 USB 接收分支在 RVA BF06 检查长度及命令。下列指令编号和报文字节用十六进制，长度和偏移用十进制。
+
+1. A1 12 00 71 13，随后是 16 字节 ASCII “MCU ISP & WCH.CN”，无终止符。配置 McuSer=3 经 75A8 按位或 10h，型号 113 即 71h。期望返回 71 13。见 1172、11DB、75A4、7A39。
+2. A7 02 00 1F 00。返回载荷 26 字节，掩码两字节，四组各四字节，最后八字节 UID。版本原始字节位于完整回包偏移 18，UID 位于 22。见 1EC0、2031、20E6。
+3. A3 发送 n=30..60 字节随机数 S。令 q=floor(n/7)，r=floor(n/5)，u 为 UID 八字节之和低八位。K[0..6] 依次取 S 下标 [4q,r,q,6q,3q,3r,5q] 的值异或 u。K[7]=(K[0]+0x71) mod 256。应答载荷首字节为 K 字节和低八位。DLL 允许零值跳过检查，本实现严格比对，因此部分版本可能停止。见 D540、1D45。例 UID 01..08，S=00..1D，K=34 22 20 3C 28 36 30 A5。
+4. 原始 BIN 用 FF 补至 8 字节倍数。A4 04 00 后跟 u32 擦除量 max(8,ceil(补齐后字节数/1024))。见 5D2C、5D6B、876D。
+5. A5 按 56 字节切片，载荷为 u32 字节偏移、一个随机字节、每片从 K[0] 开始循环异或的固件。满帧长 64。CH571 分支不追加空写。见 195D、D500、8820、8877。
+6. 再执行 A3，使用新 K 逐片发送 A6，布局与 A5 相同。见 891C、17CB。A4/A5/A6 应答载荷均要求 00 00。
+7. A2 01 00 01 请求复位，期待 00 00。参数 01 是本模块选择，实际启动行为需实测。见 1E26。
+
+实际设备 VID/PID 预设 4348:55E0，动态找唯一 Bulk 收发对。尚需验证设备描述符、响应长度、芯片版本兼容性和复位。公开对照 https://pypi.org/project/chprog/ 与 https://gist.github.com/andelf/654a8fe638c9f9aef1067f913a4f659d ，不同系列不能混用。
+
+## 离线复测
+JDK 24，Android SDK 36，Java 8 字节码。以下命令用于 Windows。已通过 1 组固定向量、10 种镜像长度、9 种设备异常、2 种非法长度。模拟设备按上述协议实现，不能代替真实抓包。
+
+    javac -cp wch571.jar -d tests test/wch/Test571.java
+    java -cp "wch571.jar;tests" wch.Test571
+## 测试记录 · 2026-12-18
+原 JAR 未修改。JVM 上 22 项协议测试通过。对 DLL RVA D600–D696 的反汇编指令逐条模拟，以 8 字节 UID 和 71h 型号为输入，对 30 到 60 字节每个种子长度生成 100 组向量，Java 与 3100 组预期值一致。仅检验派生函数，未加载执行 DLL。Android USB 替身测试 9 组通过，包括错误 VID、未授权、端点缺失或歧义、打开或占用失败、短写、读失败、正常收发及关闭。D8 已完成 min API 21 转换。
+Windows 当前在线设备无 4348:55E0，ADB 无设备。未进行 Android 真机、芯片擦写或断电启动验证。不可视为量产验收。test/stubs 仅用于 JVM 测试，不得打进 App。
+
+    javac -cp wch571.jar -d tests test/stubs/android/hardware/usb/*.java test/wch/*.java
+    java -cp "wch571.jar;tests" wch.UsbTest
+    java -cp "wch571.jar;tests" wch.Cross test/vectors.bin
+    java -cp "wch571.jar;tests" wch.Test571
+## CH571 实机记录 · 2026-12-19
+下列结果更新前面的离线阶段记录。原 JAR 未修改。Windows CH375DLL64 负责 USB 读写，协议由 JAR 实现。未验证 Android 真机 OTG 和业务程序启动。
+- Bootloader 2.9.0，4348:55E0，Bulk OUT 02 / IN 82，最大包 64。A1 回包 A1 00 02 00 71 13。A7 回包载荷 26 字节。A3 长度 30 至 60 的 31 组协商全部匹配。
+- 测试镜像 idle.bin 仅用于已授权擦写的测试板。入口为 RISC-V 原地循环，不驱动外设。8193 字节，补 FF 至 8200 字节，SHA256（未补齐）ae64176d30aee850e15d320527a1a330237f81d9d8931d84fee92de2e56bda8c。
+- A4 04 00 09 00 00 00，A5 和 A6 各 147 包（146 × 56 + 24）。两次烧录都成功。每次结束后独立 Python 实现使用全零种子，按 205 × 40 字节重新执行 A6，全部匹配。使用芯片比较功能，无明文读回。
+- 首轮故意改变比较数据 1 位，返回 0A 00。重新握手后正确数据仍收到 FE 00。重新擦写后恢复。不要在校验失败时自动复位或忽略错误。
+- 第二轮恢复后 A2 01 00 01 返回 A2 00 02 00 00，2 秒后 Windows 在线 USB 列表不再包含该 ISP 设备。未对 DataFlash 或 OTP 发送写指令。未恢复之前的应用。
+- 仅验证地址零开始的原始镜像。不要将分区 APP 或 UPDATE 单独作为整片镜像传给 flash。
